@@ -10,15 +10,22 @@ import { buildSystemAuthContext } from 'src/engine/twenty-orm/utils/build-system
 import { type TimelineActivityPayload } from 'src/modules/timeline/types/timeline-activity-payload';
 import { buildTimelineActivityRelatedMorphFieldMetadataName } from 'src/modules/timeline/utils/timeline-activity-related-morph-field-metadata-name-builder.util';
 
+// Compaction identity is structural: the legacy name is a display field and
+// must never decide which rows are the same event.
 const buildMergeKey = ({
   recordId,
   workspaceMemberId,
-  name,
+  sourceObjectMetadataId,
+  linkedRecordId,
 }: {
   recordId: unknown;
   workspaceMemberId: unknown;
-  name: unknown;
-}): string => `${recordId}|${workspaceMemberId}|${name}`;
+  sourceObjectMetadataId: unknown;
+  linkedRecordId: unknown;
+}): string =>
+  [recordId, workspaceMemberId, sourceObjectMetadataId, linkedRecordId]
+    .map((keyPart) => keyPart ?? null)
+    .join('|');
 
 type TimelineActivityPayloadWorkspaceIdAndObjectSingularName = {
   payloads: (Omit<TimelineActivityPayload, 'properties'> & {
@@ -49,20 +56,15 @@ export class TimelineActivityRepository {
       });
 
       const payloadsToUpsert = payloads.flatMap(
-        ({ name, properties, ...rest }) => {
-          const [objectName, action] = name.split('.');
+        ({ properties, ...payload }) => {
           const { diff } = properties;
           const hasDiff = isDefined(diff) && Object.keys(diff).length > 0;
 
-          if (objectName.startsWith('linked-')) {
-            return [{ ...rest, name, properties: hasDiff ? { diff } : {} }];
+          if (payload.action !== 'updated') {
+            return [{ ...payload, properties: {} }];
           }
 
-          if (action === 'updated') {
-            return hasDiff ? [{ ...rest, name, properties: { diff } }] : [];
-          }
-
-          return [{ ...rest, name, properties: {} }];
+          return hasDiff ? [{ ...payload, properties: { diff } }] : [];
         },
       );
 
@@ -88,7 +90,8 @@ export class TimelineActivityRepository {
         const mergeKey = buildMergeKey({
           recordId: timelineActivity[timelineActivityPropertyName],
           workspaceMemberId: timelineActivity.workspaceMemberId,
-          name: timelineActivity.name,
+          sourceObjectMetadataId: timelineActivity.sourceObjectMetadataId,
+          linkedRecordId: timelineActivity.linkedRecordId,
         });
 
         const bucket = recentTimelineActivitiesByMergeKey.get(mergeKey);
@@ -101,19 +104,19 @@ export class TimelineActivityRepository {
       }
 
       for (const payload of payloadsToUpsert) {
-        const recentTimelineActivity = recentTimelineActivitiesByMergeKey
-          .get(
-            buildMergeKey({
-              recordId: payload.recordId,
-              workspaceMemberId: payload.workspaceMemberId,
-              name: payload.name,
-            }),
-          )
-          ?.find(
-            (timelineActivity) =>
-              !isDefined(payload.linkedRecordId) ||
-              timelineActivity.linkedRecordId === payload.linkedRecordId,
-          );
+        // Only successive updates compact. Link transitions are discrete facts:
+        // folding an unlink into an earlier link would show the opposite event.
+        const recentTimelineActivity =
+          payload.action === 'updated'
+            ? recentTimelineActivitiesByMergeKey.get(
+                buildMergeKey({
+                  recordId: payload.recordId,
+                  workspaceMemberId: payload.workspaceMemberId,
+                  sourceObjectMetadataId: payload.sourceObjectMetadataId,
+                  linkedRecordId: payload.linkedRecordId,
+                }),
+              )?.[0]
+            : undefined;
 
         if (isDefined(recentTimelineActivity)) {
           mergesToApply.push({
@@ -163,7 +166,10 @@ export class TimelineActivityRepository {
       [timelineActivityPropertyName]: In(
         payloads.map((payload) => payload.recordId),
       ),
-      name: In(payloads.map((payload) => payload.name)),
+      action: 'updated',
+      sourceObjectMetadataId: In(
+        payloads.map((payload) => payload.sourceObjectMetadataId),
+      ),
       workspaceMemberId: In(
         payloads.map((payload) => payload.workspaceMemberId || null),
       ),
@@ -203,6 +209,9 @@ export class TimelineActivityRepository {
     return timelineActivityTypeORMRepository.insert(
       payloads.map((payload) => ({
         name: payload.name,
+        action: payload.action,
+        sourceObjectMetadataId: payload.sourceObjectMetadataId,
+        ruleRelationFieldMetadataId: payload.ruleRelationFieldMetadataId,
         properties: payload.properties,
         workspaceMemberId: payload.workspaceMemberId,
         [timelineActivityPropertyName]: payload.recordId,
