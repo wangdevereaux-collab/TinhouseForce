@@ -2,8 +2,6 @@ import { type TimelineActivityAction } from 'twenty-shared/timeline';
 
 import { type FlatObjectMetadata } from 'src/engine/metadata-modules/flat-object-metadata/types/flat-object-metadata.type';
 
-export type TimelineActivityRuleAction = TimelineActivityAction;
-
 export type TimelineActivityRuleTargetJoinColumn = {
   joinColumnName: string;
   targetObjectNameSingular: string;
@@ -29,7 +27,7 @@ export type TimelineActivityRule = {
   // Relation this rule walks, null for the rule on the record itself. Written
   // onto every entry so a row names the rule that produced it.
   relationFieldMetadataId: string | null;
-  actions: TimelineActivityRuleAction[];
+  actions: TimelineActivityAction[];
   // Diff keys gating the `updated` action. null = any field
   triggerFieldNames: string[] | null;
   targetShape: TimelineActivityRuleTargetShape;
