@@ -10,6 +10,7 @@ export const GET_USAGE_ANALYTICS = gql`
       }
       usageByOperationType {
         key
+        label
         creditsUsed
       }
       usageByModel {

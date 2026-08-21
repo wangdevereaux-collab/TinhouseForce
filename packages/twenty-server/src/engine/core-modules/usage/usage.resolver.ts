@@ -9,6 +9,7 @@ import { isDefined } from 'twenty-shared/utils';
 import { In, type Repository } from 'typeorm';
 
 import { MetadataResolver } from 'src/engine/api/graphql/graphql-config/decorators/metadata-resolver.decorator';
+import { findActiveFlatApplicationById } from 'src/engine/core-modules/application/utils/find-active-flat-application-by-id.util';
 import { PreventNestToAutoLogGraphqlErrorsFilter } from 'src/engine/core-modules/graphql/filters/prevent-nest-to-auto-log-graphql-errors.filter';
 import { ResolverValidationPipe } from 'src/engine/core-modules/graphql/pipes/resolver-validation.pipe';
 import { UsageAnalyticsInput } from 'src/engine/core-modules/usage/dtos/inputs/usage-analytics.input';
@@ -16,13 +17,16 @@ import { UsageAnalyticsDTO } from 'src/engine/core-modules/usage/dtos/usage-anal
 import {
   UsageAnalyticsService,
   type UsageBreakdownItem,
+  type UsageOperationTypeBreakdownItem,
 } from 'src/engine/core-modules/usage/services/usage-analytics.service';
+import { buildUsageByOperationTypeItems } from 'src/engine/core-modules/usage/utils/build-usage-by-operation-type-items.util';
 import { toDisplayCredits } from 'src/engine/core-modules/usage/utils/to-display-credits.util';
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
 import { type WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
 import { AuthWorkspace } from 'src/engine/decorators/auth/auth-workspace.decorator';
 import { SettingsPermissionGuard } from 'src/engine/guards/settings-permission.guard';
 import { WorkspaceAuthGuard } from 'src/engine/guards/workspace-auth.guard';
+import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
 
 @MetadataResolver()
 @UseFilters(PreventNestToAutoLogGraphqlErrorsFilter)
@@ -32,6 +36,7 @@ export class UsageResolver {
     private readonly usageAnalyticsService: UsageAnalyticsService,
     @InjectRepository(UserWorkspaceEntity)
     private readonly userWorkspaceRepository: Repository<UserWorkspaceEntity>,
+    private readonly workspaceCacheService: WorkspaceCacheService,
   ) {}
 
   @Query(() => UsageAnalyticsDTO)
@@ -69,17 +74,20 @@ export class UsageResolver {
         this.usageAnalyticsService.getUsageTimeSeries(periodParams),
       ]);
 
-    const resolvedUsageByUser = await this.resolveBreakdownKeys(
-      usageByUser,
-      (ids) => this.resolveUserNames(ids, workspace.id),
-    );
+    const [resolvedUsageByUser, resolvedUsageByOperationType] =
+      await Promise.all([
+        this.resolveBreakdownKeys(usageByUser, (ids) =>
+          this.resolveUserNames(ids, workspace.id),
+        ),
+        this.resolveUsageByOperationType(usageByOperationType, workspace.id),
+      ]);
 
     const result: UsageAnalyticsDTO = {
       usageByUser: resolvedUsageByUser.map((item) => ({
         ...item,
         creditsUsed: toDisplayCredits(item.creditsUsed),
       })),
-      usageByOperationType: usageByOperationType.map((item) => ({
+      usageByOperationType: resolvedUsageByOperationType.map((item) => ({
         ...item,
         creditsUsed: toDisplayCredits(item.creditsUsed),
       })),
@@ -119,6 +127,33 @@ export class UsageResolver {
     }
 
     return result;
+  }
+
+  private async resolveUsageByOperationType(
+    items: UsageOperationTypeBreakdownItem[],
+    workspaceId: string,
+  ): Promise<UsageBreakdownItem[]> {
+    const { flatApplicationMaps } =
+      await this.workspaceCacheService.getOrRecompute(workspaceId, [
+        'flatApplicationMaps',
+      ]);
+
+    const applicationNameById = new Map(
+      items.flatMap((item) => {
+        const application = isDefined(item.applicationId)
+          ? findActiveFlatApplicationById(
+              flatApplicationMaps,
+              item.applicationId,
+            )
+          : undefined;
+
+        return isDefined(application)
+          ? [[application.id, application.name]]
+          : [];
+      }),
+    );
+
+    return buildUsageByOperationTypeItems({ items, applicationNameById });
   }
 
   private async resolveBreakdownKeys(
