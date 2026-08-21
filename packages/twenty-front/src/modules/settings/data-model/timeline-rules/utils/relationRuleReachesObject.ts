@@ -1,5 +1,6 @@
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
+import { isManyToOneRelationField } from '@/object-metadata/utils/isManyToOneRelationField';
 import { getTargetObjectMetadataIdsFromField } from '@/object-record/record-field/ui/utils/junction/getTargetObjectMetadataIdsFromField';
 import { hasJunctionTargetFieldId } from '@/object-record/record-field/ui/utils/junction/hasJunctionTargetFieldId';
 import { FieldMetadataType } from 'twenty-shared/types';
@@ -79,3 +80,35 @@ export const junctionRelationReachesObject = ({
     junctionTargetFieldMetadataItem,
   ).includes(objectMetadataItem.id);
 };
+
+// A many-to-one relation reaches the object its join column points at.
+export const manyToOneRelationReachesObject = ({
+  relationFieldMetadataItem,
+  objectMetadataItem,
+}: {
+  relationFieldMetadataItem: FieldMetadataItem;
+  objectMetadataItem: EnrichedObjectMetadataItem;
+}): boolean =>
+  isManyToOneRelationField(relationFieldMetadataItem) &&
+  getTargetObjectMetadataIdsFromField(relationFieldMetadataItem).includes(
+    objectMetadataItem.id,
+  );
+
+export const relationRuleReachesObject = ({
+  relationFieldMetadataItem,
+  objectMetadataItem,
+  objectMetadataItems,
+}: {
+  relationFieldMetadataItem: FieldMetadataItem;
+  objectMetadataItem: EnrichedObjectMetadataItem;
+  objectMetadataItems: EnrichedObjectMetadataItem[];
+}): boolean =>
+  junctionRelationReachesObject({
+    relationFieldMetadataItem,
+    objectMetadataItem,
+    objectMetadataItems,
+  }) ||
+  manyToOneRelationReachesObject({
+    relationFieldMetadataItem,
+    objectMetadataItem,
+  });
