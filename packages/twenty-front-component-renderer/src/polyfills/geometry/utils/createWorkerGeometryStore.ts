@@ -4,8 +4,10 @@ import { isDefined } from 'twenty-shared/utils';
 import { MAX_OBSERVED_GEOMETRY_ELEMENTS } from '@/constants/MaxObservedGeometryElements';
 import { GEOMETRY_OBSERVATION_LIMIT_WARNING } from '@/polyfills/geometry/constants/GeometryObservationLimitWarning';
 import { GEOMETRY_TRANSPORT_FAILURE_WARNING } from '@/polyfills/geometry/constants/GeometryTransportFailureWarning';
+import { GEOMETRY_VIEWPORT_LISTENER_FAILURE_WARNING } from '@/polyfills/geometry/constants/GeometryViewportListenerFailureWarning';
 import { type GeometryObservationTransport } from '@/polyfills/geometry/types/GeometryObservationTransport';
 import { type WorkerGeometryStore } from '@/polyfills/geometry/types/WorkerGeometryStore';
+import { areViewportGeometrySnapshotsEqual } from '@/polyfills/geometry/utils/areViewportGeometrySnapshotsEqual';
 import { isElementUnderRemoteRoot } from '@/polyfills/geometry/utils/isElementUnderRemoteRoot';
 import { type ElementGeometrySnapshot } from '@/types/ElementGeometrySnapshot';
 import { type GeometryUpdateBatch } from '@/types/GeometryUpdateBatch';
@@ -16,6 +18,7 @@ export const createWorkerGeometryStore = (): WorkerGeometryStore => {
   const enrolledRemoteElementIds = new WeakMap<object, string>();
   const observedRemoteElementIds = new Set<string>();
   const pendingObservationIds = new Set<string>();
+  const viewportUpdateListeners = new Set<() => void>();
 
   let rootElement: object | null = null;
   let transport: GeometryObservationTransport | null = null;
@@ -23,6 +26,7 @@ export const createWorkerGeometryStore = (): WorkerGeometryStore => {
   let hasScheduledObservationFlush = false;
   let hasWarnedAboutObservationLimit = false;
   let hasWarnedAboutTransportFailure = false;
+  let hasWarnedAboutViewportListenerFailure = false;
 
   const warnAboutTransportFailure = (): void => {
     if (hasWarnedAboutTransportFailure) {
@@ -31,6 +35,25 @@ export const createWorkerGeometryStore = (): WorkerGeometryStore => {
 
     hasWarnedAboutTransportFailure = true;
     console.warn(GEOMETRY_TRANSPORT_FAILURE_WARNING);
+  };
+
+  const warnAboutViewportListenerFailure = (error: unknown): void => {
+    if (hasWarnedAboutViewportListenerFailure) {
+      return;
+    }
+
+    hasWarnedAboutViewportListenerFailure = true;
+    console.warn(GEOMETRY_VIEWPORT_LISTENER_FAILURE_WARNING, error);
+  };
+
+  const notifyViewportUpdateListeners = (): void => {
+    for (const viewportUpdateListener of [...viewportUpdateListeners]) {
+      try {
+        viewportUpdateListener();
+      } catch (error) {
+        warnAboutViewportListenerFailure(error);
+      }
+    }
   };
 
   const flushPendingObservations = (): void => {
@@ -104,7 +127,13 @@ export const createWorkerGeometryStore = (): WorkerGeometryStore => {
   };
 
   const applyGeometryBatch = (batch: GeometryUpdateBatch): void => {
+    let hasViewportChanged = false;
+
     if (isDefined(batch.viewport)) {
+      hasViewportChanged = !areViewportGeometrySnapshotsEqual(
+        viewportSnapshot,
+        batch.viewport,
+      );
       viewportSnapshot = batch.viewport;
     }
 
@@ -134,6 +163,10 @@ export const createWorkerGeometryStore = (): WorkerGeometryStore => {
           .catch(warnAboutTransportFailure);
       }
     }
+
+    if (hasViewportChanged) {
+      notifyViewportUpdateListeners();
+    }
   };
 
   return {
@@ -146,6 +179,13 @@ export const createWorkerGeometryStore = (): WorkerGeometryStore => {
     },
     applyGeometryBatch,
     getViewportSnapshot: () => viewportSnapshot,
+    subscribeToViewportUpdates: (listener: () => void) => {
+      viewportUpdateListeners.add(listener);
+
+      return () => {
+        viewportUpdateListeners.delete(listener);
+      };
+    },
     resolveElementSnapshot,
   };
 };
