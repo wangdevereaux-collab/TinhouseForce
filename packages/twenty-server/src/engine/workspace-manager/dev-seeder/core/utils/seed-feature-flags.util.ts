@@ -10,6 +10,7 @@ const DEFAULT_SEEDED_FEATURE_FLAGS: Partial<Record<FeatureFlagKey, boolean>> = {
   [FeatureFlagKey.IS_CALENDAR_WEEK_VIEW_ENABLED]: true,
   [FeatureFlagKey.IS_EMAIL_GROUP_ENABLED]: true,
   [FeatureFlagKey.IS_JUNCTION_RELATIONS_ENABLED]: true,
+  [FeatureFlagKey.IS_TIMELINE_RULES_ENABLED]: true,
 };
 
 // Temporary: lets CI run the suite against the ORM v2 read path while it is behind a
